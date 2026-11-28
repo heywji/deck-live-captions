@@ -108,3 +108,7 @@ Test without a mic: `.venv/bin/python server.py --wav talk.wav --fast` (16 kHz m
 
 The caption page design was drafted with the Kimi K3.1 model and finished by hand.
 The rest was built with Claude Code.
+
+## Thanks
+
+Thanks to **乔兴宇 (Winson)** for the idea that started this project.

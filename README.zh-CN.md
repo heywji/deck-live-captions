@@ -59,3 +59,7 @@ cd ~/deck-live-captions
 - 本仓库代码：MIT。
 - 语音模型：NVIDIA Nemotron Speech Streaming EN 0.6B，NVIDIA Open Model License；不在仓库里，安装时从 Hugging Face 下载。
 - 翻译模型：Qwen3.5-9B，Apache-2.0；不在仓库里。
+
+## 致谢
+
+感谢 **乔兴宇（Winson）**，这个项目的想法来自他。
