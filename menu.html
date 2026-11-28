@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>实时字幕</title>
+<style>
+  :root {
+    --bg: #090a0c;
+    --fg: #f7f6f2;
+    --muted: #a3a4a8;
+    --faint: #5d5f64;
+    --open: #f0c385;
+    --open-bg: rgba(240,195,133,.09);
+    --open-line: rgba(240,195,133,.32);
+    --close: #f08a73;
+    --close-bg: rgba(240,138,115,.08);
+    --close-line: rgba(240,138,115,.30);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: "Noto Sans CJK SC", "PingFang SC", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    touch-action: manipulation;
+    user-select: none;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    padding: max(22px, env(safe-area-inset-top)) clamp(16px, 3.2vw, 40px) max(18px, env(safe-area-inset-bottom));
+    gap: clamp(14px, 2.4vh, 24px);
+  }
+  header {
+    display: flex; align-items: center; gap: 10px;
+    color: var(--muted); font-size: 17px; letter-spacing: .02em;
+  }
+  .rec {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: #e5534b; box-shadow: 0 0 0 4px rgba(229,83,75,.18);
+    animation: pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 7px rgba(229,83,75,.06); } }
+  header strong { color: var(--fg); font-weight: 500; }
+  main {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: clamp(14px, 2.4vw, 28px);
+    min-height: 0;
+  }
+  .choice {
+    appearance: none; font: inherit; color: inherit; cursor: pointer;
+    border-radius: 28px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: clamp(14px, 3vh, 26px);
+    padding: 24px;
+    min-height: 0;
+    transition: transform .12s ease, background-color .2s ease, border-color .2s ease;
+  }
+  .choice:active { transform: scale(.98); }
+  .choice:focus-visible { outline: 3px solid var(--fg); outline-offset: 4px; }
+  .open  { background: var(--open-bg);  border: 1.5px solid var(--open-line);  color: var(--open); }
+  .close { background: var(--close-bg); border: 1.5px solid var(--close-line); color: var(--close); }
+  .open:hover  { background: rgba(240,195,133,.14); }
+  .close:hover { background: rgba(240,138,115,.13); }
+  .icon {
+    width: clamp(96px, 20vmin, 168px); height: clamp(96px, 20vmin, 168px);
+    border-radius: 50%;
+    display: grid; place-items: center;
+    background: currentColor;
+  }
+  .icon svg { width: 52%; height: 52%; stroke: var(--bg); fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+  .label { font-size: clamp(30px, 5vmin, 46px); font-weight: 600; letter-spacing: .04em; color: var(--fg); }
+  /* two lines tall on both cards, so icons and labels line up */
+  .hint  { font-size: clamp(16px, 2.4vmin, 20px); color: var(--muted); text-align: center; line-height: 1.5; min-height: 3em; }
+  footer { display: flex; justify-content: center; }
+  .cancel {
+    appearance: none; font: inherit; cursor: pointer;
+    min-height: 48px; min-width: 160px; padding: 0 28px;
+    border-radius: 999px; border: 1px solid rgba(255,255,255,.14);
+    background: rgba(255,255,255,.05); color: var(--muted); font-size: 17px;
+  }
+  .cancel:active { background: rgba(255,255,255,.1); }
+  body.busy .choice, body.busy .cancel { pointer-events: none; opacity: .45; }
+  body.busy .choice.picked { opacity: 1; }
+  #msg { position: fixed; inset: 0; display: none; place-items: center; font-size: 22px; color: var(--muted); background: rgba(9,10,12,.6); }
+  body.done #msg { display: grid; }
+  @media (orientation: portrait) {
+    main { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<header><span class="rec" aria-hidden="true"></span><span><strong>实时字幕正在运行</strong> · 麦克风开着</span></header>
+<main>
+  <button class="choice open" id="open" type="button">
+    <span class="icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><path d="M6.5 11.5h7M15.5 11.5h2M6.5 15h3.5M12 15h5.5"/></svg>
+    </span>
+    <span class="label">打开字幕画面</span>
+    <span class="hint">回到全屏中英字幕</span>
+  </button>
+  <button class="choice close" id="close" type="button">
+    <span class="icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M12 3.5v8"/><path d="M6.6 7.2a7.5 7.5 0 1 0 10.8 0"/></svg>
+    </span>
+    <span class="label">关闭字幕</span>
+    <span class="hint">停止识别、关掉麦克风<br>千问不受影响</span>
+  </button>
+</main>
+<footer><button class="cancel" id="cancel" type="button">取消</button></footer>
+<div id="msg" role="status"></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+function busy(button, text) {
+  document.body.classList.add("busy");
+  button.classList.add("picked");
+  if (text) { $("msg").textContent = text; document.body.classList.add("done"); }
+}
+$("open").addEventListener("click", () => { busy($("open")); location.replace("/"); });
+$("close").addEventListener("click", () => {
+  busy($("close"), "正在关闭字幕…");
+  fetch("/api/quit", {method: "POST"}).catch(() => {});
+});
+$("cancel").addEventListener("click", () => {
+  busy($("cancel"), "返回桌面…");
+  fetch("/api/hide", {method: "POST"}).catch(() => {});
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") $("cancel").click(); });
+</script>
+</body>
+</html>

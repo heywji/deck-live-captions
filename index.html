@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; form-action 'none'; base-uri 'none'">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Live Captions</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #090a0c;
+    --fg: #f7f6f2;
+    --muted: #a3a4a8;
+    --faint: #696b70;
+    --zh: #f0c385;
+    --surface: rgba(255,255,255,.065);
+    --border: rgba(255,255,255,.13);
+    --size: 34px;
+    --caption-scale: 1;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    touch-action: manipulation;
+  }
+  button { font: inherit; }
+  #stage {
+    height: 100vh;
+    height: 100dvh;
+    padding: max(74px, calc(env(safe-area-inset-top) + 62px)) clamp(20px, 5vw, 72px) max(30px, env(safe-area-inset-bottom));
+    overflow: hidden;
+  }
+  #transcript {
+    width: min(100%, 1180px);
+    height: 100%;
+    margin: 0 auto;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16%, #000 100%);
+    mask-image: linear-gradient(to bottom, transparent, #000 16%, #000 100%);
+  }
+  #transcript::-webkit-scrollbar { display: none; }
+  #captionFlow {
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+  #lines { flex: none; }
+  .line {
+    flex: none;
+    margin: 0 0 .42em;
+    font-size: max(18px, calc(var(--size) * var(--caption-scale)));
+    opacity: .5;
+    transition: opacity .35s ease;
+    animation: arrive .24s ease-out both;
+  }
+  .line:nth-last-child(-n+5) { opacity: .6; }
+  .line:nth-last-child(-n+3) { opacity: .72; }
+  .line:nth-last-child(-n+2) { opacity: .86; }
+  .line:last-child { opacity: 1; }
+  body.has-partial .line:last-child { opacity: .78; }
+  .en, .partial-en {
+    display: block;
+    margin: 0;
+    font-size: 1em;
+    font-weight: 520;
+    line-height: 1.32;
+    letter-spacing: -.012em;
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+  }
+  .zh {
+    display: block;
+    margin-top: .16em;
+    color: var(--zh);
+    font-family: "Noto Sans CJK SC", "PingFang SC", system-ui, sans-serif;
+    font-size: max(16px, .8em);
+    font-weight: 400;
+    line-height: 1.42;
+    letter-spacing: .015em;
+    overflow-wrap: anywhere;
+  }
+  .zh.pending { opacity: .7; font-size: max(15px, .72em); letter-spacing: .04em; }
+  .partial {
+    position: relative;
+    flex: none;
+    margin-top: .1em;
+    padding: .36em .55em .42em;
+    border-left: 2px solid rgba(247,246,242,.72);
+    border-radius: 0 10px 10px 0;
+    background: rgba(255,255,255,.035);
+    font-size: max(18px, calc(var(--size) * var(--caption-scale)));
+  }
+  .partial-en::after {
+    content: "";
+    display: inline-block;
+    width: 2px;
+    height: .82em;
+    margin-left: .16em;
+    vertical-align: -.04em;
+    background: currentColor;
+    animation: breathe 1.2s ease-in-out infinite;
+  }
+  body.hide-en .line .en, body.hide-en .partial { display: none; }
+  body.hide-zh .zh { display: none; }
+  body.hide-en.hide-zh #transcript { visibility: hidden; }
+  #empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 10px;
+    padding: 24px;
+    text-align: center;
+    pointer-events: none;
+  }
+  #empty .listening-dot {
+    width: 8px;
+    height: 8px;
+    margin-bottom: 8px;
+    border-radius: 50%;
+    background: var(--muted);
+    animation: breathe 2s ease-in-out infinite;
+  }
+  #empty strong { font-size: clamp(24px, 3vw, 34px); font-weight: 450; letter-spacing: -.02em; }
+  #empty span { color: var(--muted); font-family: "Noto Sans CJK SC", "PingFang SC", sans-serif; font-size: 17px; }
+  #connection {
+    position: fixed;
+    z-index: 3;
+    top: max(18px, env(safe-area-inset-top));
+    left: max(18px, env(safe-area-inset-left));
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 30px;
+    padding: 5px 9px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    color: var(--muted);
+    background: transparent;
+    font-size: 13px;
+    font-weight: 550;
+    letter-spacing: .02em;
+    opacity: .82;
+    transition: opacity .2s, background .2s;
+  }
+  #connection[data-quiet] { opacity: .45; }
+  #connection[data-quiet] #statusText { display: none; }
+  #connection .status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  #connection[data-state="reconnecting"], #connection[data-state="error"] {
+    color: #ffd0b8;
+    background: rgba(157,55,27,.28);
+    border-color: rgba(255,160,125,.25);
+    opacity: 1;
+  }
+  #connection[data-state="reconnecting"] .status-dot { animation: breathe 1s ease-in-out infinite; }
+  #controls {
+    position: fixed;
+    z-index: 4;
+    top: max(12px, env(safe-area-inset-top));
+    right: max(12px, env(safe-area-inset-right));
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: rgba(20,21,24,.88);
+    box-shadow: 0 5px 24px rgba(0,0,0,.16);
+    backdrop-filter: blur(14px);
+    transition: opacity .22s ease, transform .22s ease;
+  }
+  body.chrome-hidden #controls { opacity: 0; transform: translateY(-6px); pointer-events: none; }
+  #controls button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 9px;
+    color: var(--muted);
+    background: transparent;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #controls button:hover { background: var(--surface); color: var(--fg); }
+  #controls button:focus-visible { outline: 2px solid var(--zh); outline-offset: 1px; }
+  #controls button[aria-pressed="true"] { color: var(--fg); background: var(--surface); }
+  #controls button:disabled { opacity: .28; cursor: default; }
+  #controls .divider { width: 1px; height: 24px; margin: 0 2px; background: var(--border); }
+  #quit { color: #efb09d !important; }
+  #hiddenNotice {
+    position: fixed;
+    left: 50%;
+    bottom: max(24px, env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    color: var(--muted);
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  @keyframes arrive { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes breathe { 0%,100% { opacity: .3; } 50% { opacity: 1; } }
+  @media (max-width: 600px) {
+    :root { --caption-scale: .74; }
+    #stage { padding: max(76px, calc(env(safe-area-inset-top) + 64px)) 18px max(24px, env(safe-area-inset-bottom)); }
+    #transcript {
+      -webkit-mask-image: linear-gradient(to bottom, transparent, #000 10%, #000 100%);
+      mask-image: linear-gradient(to bottom, transparent, #000 10%, #000 100%);
+    }
+    .line { margin-bottom: .62em; }
+    #connection { left: 12px; padding-inline: 6px; }
+    #controls { right: 8px; gap: 1px; }
+    #controls button { padding-inline: 8px; }
+    #controls .divider { margin-inline: 0; }
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --bg: #f4f2ed;
+      --fg: #181918;
+      --muted: #656660;
+      --faint: #888982;
+      --zh: #854b18;
+      --surface: rgba(0,0,0,.065);
+      --border: rgba(0,0,0,.14);
+    }
+    .partial { background: rgba(0,0,0,.035); border-left-color: rgba(24,25,24,.6); }
+    #controls { background: rgba(250,249,246,.9); }
+    #quit { color: #963b22 !important; }
+    #connection[data-state="reconnecting"], #connection[data-state="error"] { color: #873516; background: rgba(157,55,27,.1); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div id="connection" data-state="connecting" role="status" aria-live="polite">
+  <span class="status-dot" aria-hidden="true"></span><span id="statusText">Connecting…</span>
+</div>
+<div id="controls" aria-label="Caption controls">
+  <button id="toggleEn" class="toggle" type="button" aria-label="Show English captions" aria-pressed="true" title="Toggle English">EN</button>
+  <button id="toggleZh" class="toggle" type="button" aria-label="Show Chinese captions" aria-pressed="true" title="Toggle Chinese">中文</button>
+  <span class="divider" aria-hidden="true"></span>
+  <button id="smaller" type="button" aria-label="Smaller text" title="Smaller text">A−</button>
+  <button id="larger" type="button" aria-label="Larger text" title="Larger text">A+</button>
+  <button id="quit" type="button" aria-label="Exit captions" title="退出" hidden>退出</button>
+</div>
+<main id="stage" aria-label="Live bilingual captions">
+  <div id="empty">
+    <span class="listening-dot" aria-hidden="true"></span>
+    <strong id="emptyEn">Connecting to captions…</strong>
+    <span id="emptyZh">正在连接字幕服务</span>
+  </div>
+  <div id="transcript">
+    <div id="captionFlow">
+      <div id="lines" role="log" aria-label="Finished captions" aria-live="polite" aria-relevant="additions"></div>
+      <div id="partial" class="partial" aria-label="Caption in progress" hidden>
+        <span id="partialText" class="partial-en"></span>
+      </div>
+    </div>
+  </div>
+</main>
+<div id="hiddenNotice" hidden>Captions hidden · 字幕已隐藏</div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const transcriptEl = $("transcript"), linesEl = $("lines");
+const partialEl = $("partial"), partialText = $("partialText");
+const MAX_LINES = 8;
+const lineNodes = new Map();
+let socket = null, reconnectTimer = null, fileFallbackTimer = null;
+let mockActive = false, opened = false, translationAvailable = true;
+let chromeTimer = null;
+let size = 34, showEn = true, showZh = true;
+
+try {
+  const storedSize = Number(localStorage.getItem("cc-size"));
+  if (storedSize) size = Math.max(16, Math.min(80, storedSize));
+  showEn = localStorage.getItem("cc-en") !== "0";
+  showZh = localStorage.getItem("cc-zh") !== "0";
+} catch (e) {}
+
+function savePreference(key, value) {
+  try { localStorage.setItem(key, value); } catch (e) {}
+}
+let quietTimer = null;
+const EMPTY_TEXT = {
+  live: ["Listening…", "正在聆听"],
+  connecting: ["Connecting to captions…", "正在连接字幕服务"],
+  reconnecting: ["Connecting to captions…", "正在连接字幕服务"],
+  error: ["Captions unavailable", "字幕服务不可用"],
+};
+function setConnection(state, label) {
+  const box = $("connection");
+  box.dataset.state = state;
+  $("statusText").textContent = label || ({live: "Live", connecting: "Connecting…", reconnecting: "Reconnecting…"}[state] || state);
+  // the status is only prominent when something is wrong: "Live" shrinks to a dim dot after 3 s
+  clearTimeout(quietTimer);
+  delete box.dataset.quiet;
+  if (state === "live" && !label) quietTimer = setTimeout(() => { box.dataset.quiet = ""; }, 3000);
+  const [en, zh] = EMPTY_TEXT[state] || EMPTY_TEXT.connecting;
+  $("emptyEn").textContent = en;
+  $("emptyZh").textContent = zh;
+}
+function updateControls() {
+  document.body.classList.toggle("hide-en", !showEn);
+  document.body.classList.toggle("hide-zh", !showZh || !translationAvailable);
+  document.body.classList.toggle("has-partial", showEn && !partialEl.hidden);
+  $("toggleEn").setAttribute("aria-pressed", String(showEn));
+  $("toggleZh").setAttribute("aria-pressed", String(showZh && translationAvailable));
+  $("toggleZh").disabled = !translationAvailable;
+  $("toggleZh").title = translationAvailable ? "Toggle Chinese" : "Chinese translation unavailable";
+  $("smaller").disabled = size <= 16;
+  $("larger").disabled = size >= 80;
+  $("hiddenNotice").hidden = showEn || (showZh && translationAvailable);
+}
+let scrollFrame = null;
+function scrollToLatest() {
+  if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
+  scrollFrame = requestAnimationFrame(() => {
+    transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    scrollFrame = null;
+  });
+}
+function setSize(next) {
+  size = Math.max(16, Math.min(80, next));
+  document.documentElement.style.setProperty("--size", size + "px");
+  savePreference("cc-size", String(size));
+  updateControls();
+  scrollToLatest();
+}
+function updateEmpty() {
+  const chineseVisible = showZh && translationAvailable;
+  const hasFinished = linesEl.children.length > 0 && (showEn || chineseVisible);
+  const hasPartial = showEn && partialText.textContent.length > 0;
+  $("empty").hidden = hasFinished || hasPartial || (!showEn && !chineseVisible);
+}
+function removeOldest() {
+  const oldest = linesEl.firstElementChild;
+  if (oldest) { lineNodes.delete(oldest.dataset.id); oldest.remove(); }
+}
+function addLine(message) {
+  if (lineNodes.has(String(message.id))) return;
+  const item = document.createElement("article");
+  item.className = "line";
+  item.dataset.id = String(message.id);
+  const en = document.createElement("span");
+  en.className = "en";
+  en.lang = "en";
+  en.textContent = message.text || "";
+  const zh = document.createElement("span");
+  zh.className = "zh" + (message.zh ? "" : " pending");
+  zh.lang = "zh-CN";
+  zh.textContent = message.zh || "翻译中…";
+  item.append(en, zh);
+  linesEl.appendChild(item);
+  lineNodes.set(String(message.id), item);
+  while (linesEl.children.length > MAX_LINES) removeOldest();
+  updateEmpty();
+}
+function setPartial(text) {
+  partialText.textContent = text || "";
+  partialEl.hidden = !text;
+  document.body.classList.toggle("has-partial", Boolean(text) && showEn);
+  updateEmpty();
+}
+function handleMessage(message) {
+  if (!message || typeof message.type !== "string") return;
+  if (message.type === "history") {
+    linesEl.replaceChildren();
+    lineNodes.clear();
+    setPartial("");
+    translationAvailable = message.translate !== false;
+    (Array.isArray(message.lines) ? message.lines : []).forEach(addLine);
+  } else if (message.type === "final") {
+    addLine(message);
+    setPartial("");
+  } else if (message.type === "partial") {
+    setPartial(typeof message.text === "string" ? message.text : "");
+  } else if (message.type === "trans") {
+    const item = lineNodes.get(String(message.id));
+    if (item) {
+      const zh = item.querySelector(".zh");
+      zh.textContent = message.zh || "翻译中…";
+      zh.classList.toggle("pending", !message.zh);
+    }
+  }
+  updateControls();
+  updateEmpty();
+  scrollToLatest();
+}
+function scheduleReconnect() {
+  if (mockActive) return;
+  clearTimeout(reconnectTimer);
+  setConnection("reconnecting");
+  reconnectTimer = setTimeout(connect, 1500);
+}
+function connect() {
+  if (mockActive) return;
+  clearTimeout(reconnectTimer);
+  clearTimeout(fileFallbackTimer);
+  opened = false;
+  setConnection("connecting");
+  if (location.protocol === "file:") {
+    fileFallbackTimer = setTimeout(() => {
+      if (!opened && typeof startMock === "function") startMock();
+    }, 2000);
+  }
+  try {
+    socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+    socket.onopen = () => {
+      opened = true;
+      clearTimeout(fileFallbackTimer);
+      setConnection("live");
+    };
+    socket.onmessage = event => {
+      try { handleMessage(JSON.parse(event.data)); } catch (e) {}
+    };
+    socket.onerror = () => { try { socket.close(); } catch (e) {} };
+    socket.onclose = () => {
+      if (mockActive) return;
+      if (location.protocol === "file:") setConnection("reconnecting");
+      else scheduleReconnect();
+    };
+  } catch (e) {
+    if (location.protocol !== "file:") scheduleReconnect();
+    else setConnection("reconnecting");
+  }
+}
+
+$("toggleEn").addEventListener("click", () => {
+  showEn = !showEn;
+  savePreference("cc-en", showEn ? "1" : "0");
+  updateControls(); updateEmpty(); scrollToLatest(); revealChrome();
+});
+$("toggleZh").addEventListener("click", () => {
+  if (!translationAvailable) return;
+  showZh = !showZh;
+  savePreference("cc-zh", showZh ? "1" : "0");
+  updateControls(); updateEmpty(); scrollToLatest(); revealChrome();
+});
+$("smaller").addEventListener("click", () => { setSize(size - 4); revealChrome(); });
+$("larger").addEventListener("click", () => { setSize(size + 4); revealChrome(); });
+function revealChrome() {
+  document.body.classList.remove("chrome-hidden");
+  clearTimeout(chromeTimer);
+  chromeTimer = setTimeout(() => {
+    const active = document.activeElement;
+    if ($("controls").contains(active) && active.matches(":focus-visible")) {
+      revealChrome();
+      return;
+    }
+    document.body.classList.add("chrome-hidden");
+  }, 4500);
+}
+document.addEventListener("pointerdown", revealChrome, {passive: true});
+document.addEventListener("focusin", revealChrome);
+revealChrome();
+
+async function keepAwake() {
+  try {
+    if (navigator.wakeLock && document.visibilityState === "visible") await navigator.wakeLock.request("screen");
+  } catch (e) {}
+}
+document.addEventListener("visibilitychange", keepAwake);
+keepAwake();
+
+if (["localhost", "127.0.0.1"].includes(location.hostname)) {
+  $("quit").hidden = false;
+  $("quit").addEventListener("click", () => {
+    setConnection("connecting", "Closing…");
+    fetch("/api/quit", {method: "POST"}).catch(() => {});
+  });
+}
+
+
+setSize(size);
+updateControls();
+updateEmpty();
+if (!mockActive) connect();
+</script>
+</body>
+</html>
